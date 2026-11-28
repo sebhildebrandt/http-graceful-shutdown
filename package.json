@@ -5,7 +5,8 @@
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
   "scripts": {
-    "test": "node --test test/test.js"
+    "test": "node --test test/test.js",
+    "lint": "eslint lib test"
   },
   "files": [
     "lib/"
@@ -43,5 +44,9 @@
   "engineStrict": true,
   "engines": {
     "node": ">=16.0.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "eslint": "^9.0.0"
   }
 }

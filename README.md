@@ -8,7 +8,7 @@
             |_|      |___/
 ```
 
-Gracefully shuts down [node.js][nodejs-url] http server. More than 40 Mio
+Gracefully shuts down [node.js][nodejs-url] http server. More than 50 Mio
 downloads overall.
 
 [![NPM Version][npm-image]][npm-url]
@@ -62,10 +62,13 @@ points:
 - **`SIGKILL` and `SIGSTOP` are rejected:** passing them in the `signals` option
   now throws at setup (they cannot be intercepted by node.js anyway). Unknown
   signal names emit a process warning instead of being silently ignored.
-- **Second signal forces exit:** if another signal arrives while a shutdown is
-  already running (e.g. pressing Ctrl-C twice), the process now exits
-  immediately with exit code 1. In 3.x further signals were ignored, so a
-  hanging cleanup function could make the process unkillable except by SIGKILL.
+- **Second signal forces exit:** if another signal arrives at least one second
+  after the first one (e.g. pressing Ctrl-C twice), the process now exits
+  immediately with exit code 1. Repeated signals within the first second are
+  ignored (`npm run` and nodemon forward a single Ctrl-C twice), and so are all
+  repeated signals when `forceExit` is `false`. In 3.x further signals were
+  ignored, so a hanging cleanup function could make the process unkillable
+  except by SIGKILL.
 - **`forceExit: false` is respected on errors:** a failing shutdown no longer
   calls `process.exit(1)` when `forceExit` is disabled; it sets
   `process.exitCode = 1` and lets the event loop clear.
@@ -99,7 +102,7 @@ Requires node.js version 16 or higher.
 ```js
 const gracefulShutdown = require('http-graceful-shutdown');
 ...
-// app: can be http, https, express, koa, fastity, ...
+// app: can be http, https, express, koa, fastify, ...
 server = app.listen(...);
 ...
 
@@ -117,7 +120,7 @@ gracefulShutdown(server);
                          │ Signal (SIGINT, SIGTERM, ...)
                          │
                          │
-           (1)       (2) v                                                 NODE SERVER (HTTP, Express, koa, fastity, ...)
+           (1)       (2) v                                                 NODE SERVER (HTTP, Express, koa, fastify, ...)
     ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
            │             │ ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒ │ <─ shutdown procedure
            │             │ shutdown initiated           │ │                                            │
@@ -167,8 +170,8 @@ Request │  V Resp │                                     V Resp.     │
 | timeout     | 30000            | timeout till forced shutdown (in milliseconds)                                                                               |
 | signals     | 'SIGINT SIGTERM' | define the signals, that should be handled (separated by SPACE)                                                              |
 | development | false            | if set to true, no graceful shutdown is proceeded to speed up dev-process                                                    |
-| preShutdown | -                | not time-consuming callback function. Needs to return a promise.<br>Here, all HTTP sockets are still available and untouched |
-| onShutdown  | -                | not time-consuming callback function. Needs to return a promise.                                                             |
+| preShutdown | -                | not time-consuming callback function (sync or async).<br>Here, all HTTP sockets are still available and untouched           |
+| onShutdown  | -                | not time-consuming callback function (sync or async).                                                                        |
 | forceExit   | true             | force process.exit - otherwise just let event loop clear                                                                     |
 | finally     | -                | small, not time-consuming function (sync or async), that will<br>be handled at the end of the shutdown (not in dev-mode)     |
 
@@ -186,12 +189,13 @@ Request │  V Resp │                                     V Resp.     │
   function ...
 - **preShutdown** Place your own (not time-consuming) callback function here, if
   you need to have all HTTP sockets available and untouched during cleanup.
-  Needs to return a promise. (async). If you add an input parameter to your
+  Can be sync or async (a returned promise is awaited). If it fails, nothing is
+  shut down and the shutdown can be triggered again. If you add an input parameter to your
   cleanup function (optional), the SIGNAL type that caused the shutdown is
   passed to your cleanup function. See example.
 - **onShutdown** place your (not time-consuming) callback function, that will
-  handle your additional cleanup things (e.g. close DB connections). Needs to
-  return a promise. (async). If you add an input parameter to your cleanup
+  handle your additional cleanup things (e.g. close DB connections). Can be
+  sync or async (a returned promise is awaited). If you add an input parameter to your cleanup
   function (optional), the SIGNAL type that caused the shutdown is passed to
   your cleanup function. See example.
 - **finally** here you can place a small (not time-consuming) function, that
@@ -212,7 +216,7 @@ The following example uses all possible options:
 ```js
 const gracefulShutdown = require('http-graceful-shutdown');
 ...
-// app: can be http, https, express, koa, fastity, ...
+// app: can be http, https, express, koa, fastify, ...
 server = app.listen(...);
 ...
 
@@ -288,7 +292,7 @@ the proccess ends automatically:
 ```js
 const gracefulShutdown = require('http-graceful-shutdown');
 ...
-// app: can be http, https, express, koa, fastity, ...
+// app: can be http, https, express, koa, fastify, ...
 server = app.listen(...);
 ...
 
@@ -333,6 +337,7 @@ npm install debug express koa fastify
 
 | Version | Date       | Comment                                                           |
 | ------- | ---------- | ----------------------------------------------------------------- |
+| 4.0.1   | 2026-11-28 | fix https in-flight requests, timeout and signal handling fixes   |
 | 4.0.0   | 2026-07-15 | breaking changes release - see "Breaking Changes in Version 4.0"  |
 | 3.1.16  | 2026-03-09 | fix returning closing promise, code cleanup                       |
 | 3.1.15  | 2026-01-09 | code cleanup, updated docs                                        |

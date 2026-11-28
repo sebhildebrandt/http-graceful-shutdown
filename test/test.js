@@ -1,6 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const http = require('node:http');
+const https = require('node:https');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync, spawn } = require('node:child_process');
 const gracefulShutdown = require('../lib/index.js');
 
 function get(port) {
@@ -110,4 +115,124 @@ test('destroys idle keep-alive sockets immediately, shutdown resolves quickly', 
   await shutdown();
   assert.ok(Date.now() - start < 2000, 'shutdown did not wait for idle socket');
   await assert.rejects(get(port));
+});
+
+test('rejected preShutdown allows retry and skips finally', async () => {
+  const server = http.createServer((req, res) => res.end('ok'));
+  const port = await listen(server);
+
+  let calls = 0;
+  let finallyCalled = false;
+  const shutdown = gracefulShutdown(server, {
+    forceExit: false,
+    preShutdown: async () => {
+      calls++;
+      if (calls === 1) { throw new Error('flush failed'); }
+    },
+    finally: () => { finallyCalled = true; },
+  });
+
+  await assert.rejects(shutdown(), /flush failed/);
+  assert.equal(finallyCalled, false);
+  assert.equal((await get(port)).body, 'ok');
+
+  await shutdown();
+  assert.equal(calls, 2);
+  assert.equal(finallyCalled, true);
+});
+
+test('undefined options keep defaults and sync hooks are allowed', async () => {
+  const server = http.createServer((req, res) => {
+    setTimeout(() => res.end('ok'), 300);
+  });
+  const port = await listen(server);
+
+  const shutdown = gracefulShutdown(server, {
+    forceExit: false,
+    timeout: undefined,
+    signals: undefined,
+    preShutdown: () => {},
+    onShutdown: () => {},
+  });
+
+  const resPromise = get(port);
+  await new Promise((r) => setTimeout(r, 50));
+  await shutdown();
+  assert.equal((await resPromise).body, 'ok');
+});
+
+test('small timeout still waits for in-flight request', async () => {
+  const server = http.createServer((req, res) => {
+    setTimeout(() => res.end('ok'), 50);
+  });
+  const port = await listen(server);
+
+  const shutdown = gracefulShutdown(server, { forceExit: false, timeout: 100 });
+
+  const resPromise = get(port);
+  await new Promise((r) => setTimeout(r, 20));
+  await shutdown();
+  assert.equal((await resPromise).body, 'ok');
+});
+
+test('forced shutdown does not hang on untracked connections', async () => {
+  const server = http.createServer(() => { /* never responds */ });
+  const port = await listen(server);
+
+  const resPromise = get(port).catch(() => {});
+  await new Promise((r) => setTimeout(r, 50));
+
+  // attached after the connection exists, so it is not tracked
+  const shutdown = gracefulShutdown(server, { forceExit: false, timeout: 300 });
+  await shutdown();
+  await resPromise;
+});
+
+test('https: in-flight request completes during shutdown', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hgs-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  try {
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'key.pem',
+      '-out', 'cert.pem', '-days', '1', '-subj', '/CN=localhost'], { cwd: tmp, stdio: 'ignore' });
+  } catch {
+    t.skip('openssl not available');
+    return;
+  }
+
+  const server = https.createServer({
+    key: fs.readFileSync(path.join(tmp, 'key.pem')),
+    cert: fs.readFileSync(path.join(tmp, 'cert.pem')),
+  }, (req, res) => {
+    setTimeout(() => res.end('ok'), 300);
+  });
+  const port = await listen(server);
+
+  const shutdown = gracefulShutdown(server, { forceExit: false });
+
+  const resPromise = new Promise((resolve, reject) => {
+    https.get({ port, rejectUnauthorized: false }, (res) => {
+      let body = '';
+      res.on('data', (chunk) => (body += chunk));
+      res.on('end', () => resolve(body));
+    }).on('error', reject);
+  });
+  await new Promise((r) => setTimeout(r, 100));
+  await shutdown();
+  assert.equal(await resPromise, 'ok');
+});
+
+test('signal arriving twice in quick succession does not force exit', async () => {
+  const script = `
+    const http = require('node:http');
+    const gs = require(${JSON.stringify(require.resolve('../lib/index.js'))});
+    const server = http.createServer();
+    gs(server, { preShutdown: () => new Promise((r) => setTimeout(r, 300)) });
+    server.listen(0, () => process.send('ready'));
+  `;
+  const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+  await new Promise((r) => child.once('message', r));
+  child.kill('SIGINT');
+  setTimeout(() => child.kill('SIGINT'), 50);
+  const code = await new Promise((r) => child.once('exit', r));
+  assert.equal(code, 0);
 });

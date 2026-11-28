@@ -1,11 +1,13 @@
-// Type definitions for http-graceful-shutdown 2.4
+// Type definitions for http-graceful-shutdown
 // Project: https://github.com/sebhildebrandt/http-graceful-shutdown
 // Definitions by: sebhildebrandt <https://github.com/sebhildebrandt>
 
 /// <reference types="node" />
 
+import { Server } from 'net';
+
 declare function GracefulShutdown(
-  server: any,
+  server: Server,
   options?: GracefulShutdown.Options
 ): () => Promise<void>
 
@@ -15,8 +17,8 @@ declare namespace GracefulShutdown {
     timeout?: number;
     development?: boolean;
     forceExit?: boolean;
-    preShutdown?: (signal?: string) => Promise<void>;
-    onShutdown?: (signal?: string) => Promise<void>;
+    preShutdown?: (signal?: string) => void | Promise<void>;
+    onShutdown?: (signal?: string) => void | Promise<void>;
     finally?: (signal?: string) => void | Promise<void>;
   }
 }
