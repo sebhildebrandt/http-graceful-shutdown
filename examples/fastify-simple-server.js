@@ -10,7 +10,7 @@ fastify.get("/", function (request, reply) {
 });
 
 // Run the server!
-fastify.listen(port, (err, address) => {
+fastify.listen({ port }, (err, address) => {
 	if (err) {
 		fastify.log.error(err);
 		process.exit(1);
