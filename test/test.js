@@ -221,6 +221,30 @@ test('https: in-flight request completes during shutdown', async (t) => {
   assert.equal(await resPromise, 'ok');
 });
 
+test('signal after failed preShutdown retries the shutdown (forceExit false)', async (t) => {
+  const script = `
+    const http = require('node:http');
+    const gs = require(${JSON.stringify(require.resolve('../lib/index.js'))});
+    const server = http.createServer();
+    let calls = 0;
+    gs(server, {
+      forceExit: false,
+      preShutdown: () => { if (++calls === 1) { throw new Error('flush failed'); } },
+      finally: () => process.send('finally'),
+    });
+    server.listen(0, () => process.send('ready'));
+  `;
+  const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+  t.after(() => child.kill('SIGKILL'));
+  await new Promise((r) => child.once('message', r));
+  child.kill('SIGTERM');
+  await new Promise((r) => setTimeout(r, 200));
+  child.kill('SIGTERM');
+  const msg = await new Promise((r) => child.once('message', r));
+  assert.equal(msg, 'finally');
+  await new Promise((r) => child.once('exit', r));
+});
+
 test('signal arriving twice in quick succession does not force exit', async () => {
   const script = `
     const http = require('node:http');
