@@ -260,3 +260,37 @@ test('signal arriving twice in quick succession does not force exit', async () =
   const code = await new Promise((r) => child.once('exit', r));
   assert.equal(code, 0);
 });
+
+function spawnServer(t, opts, onListen = '') {
+  const script = `
+    const http = require('node:http');
+    const gs = require(${JSON.stringify(require.resolve('../lib/index.js'))});
+    const server = http.createServer();
+    const shutdown = gs(server, ${opts});
+    server.listen(0, () => { ${onListen}; process.send('ready'); });
+  `;
+  const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+  t.after(() => child.kill('SIGKILL'));
+  const exited = new Promise((r) => child.once('exit', r));
+  return new Promise((r) => child.once('message', r)).then(() => ({ child, exited }));
+}
+
+test('second signal after one second forces exit with code 1', async (t) => {
+  const { child, exited } = await spawnServer(t, '{ preShutdown: () => new Promise((r) => setTimeout(r, 5000)) }');
+  child.kill('SIGINT');
+  setTimeout(() => child.kill('SIGINT'), 1200);
+  assert.equal(await exited, 1);
+});
+
+test('failing onShutdown exits with code 1', async (t) => {
+  const { child, exited } = await spawnServer(t, '{ onShutdown: () => { throw new Error("boom"); } }');
+  child.kill('SIGTERM');
+  assert.equal(await exited, 1);
+});
+
+test('signal during manual shutdown waits for it instead of forcing exit', async (t) => {
+  const { child, exited } = await spawnServer(t,
+    '{ preShutdown: () => new Promise((r) => setTimeout(r, 500)) }', 'shutdown()');
+  child.kill('SIGTERM');
+  assert.equal(await exited, 0);
+});
