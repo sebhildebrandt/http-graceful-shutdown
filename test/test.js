@@ -294,3 +294,13 @@ test('signal during manual shutdown waits for it instead of forcing exit', async
   child.kill('SIGTERM');
   assert.equal(await exited, 0);
 });
+
+test('removes signal listeners after shutdown when forceExit is false', async () => {
+  const before = process.listenerCount('SIGTERM');
+  const server = http.createServer();
+  await listen(server);
+  const shutdown = gracefulShutdown(server, { forceExit: false });
+  assert.equal(process.listenerCount('SIGTERM'), before + 1);
+  await shutdown();
+  assert.equal(process.listenerCount('SIGTERM'), before);
+});
