@@ -304,3 +304,32 @@ test('removes signal listeners after shutdown when forceExit is false', async ()
   await shutdown();
   assert.equal(process.listenerCount('SIGTERM'), before);
 });
+
+test('hanging onShutdown times out, runs finally and rejects', async () => {
+  const server = http.createServer();
+  await listen(server);
+  let finallyCalled = false;
+  const shutdown = gracefulShutdown(server, {
+    forceExit: false,
+    timeout: 200,
+    onShutdown: () => new Promise(() => {}),
+    finally: () => { finallyCalled = true; },
+  });
+  await assert.rejects(shutdown(), /onShutdown timed out/);
+  assert.equal(finallyCalled, true);
+});
+
+test('hanging preShutdown times out and allows retry', async () => {
+  const server = http.createServer();
+  await listen(server);
+  let calls = 0;
+  const shutdown = gracefulShutdown(server, {
+    forceExit: false,
+    timeout: 200,
+    preShutdown: () => (++calls === 1 ? new Promise(() => {}) : undefined),
+  });
+  await assert.rejects(shutdown(), /preShutdown timed out/);
+  assert.equal(server.listening, true);
+  await shutdown();
+  assert.equal(server.listening, false);
+});
