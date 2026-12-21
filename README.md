@@ -19,8 +19,10 @@ downloads overall.
 [![Caretaker][caretaker-image]][caretaker-url]
 [![MIT license][license-img]][license-url]
 
-**Version 4.0** just released. This version requires node.js 16 or higher and
-contains some breaking changes — see
+**Version 4.1** just released: the `timeout` now also limits the
+`preShutdown` and `onShutdown` functions — see
+[Changes in Version 4.1](#changes-in-version-41). Upgrading from 3.x? Version 4
+requires node.js 16 or higher and contains some breaking changes — see
 [Breaking Changes in Version 4.0](#breaking-changes-in-version-40).
 
 - can be used with [express][express-url], [koa][koa-url],
@@ -48,6 +50,34 @@ application:
   ...
 - choose between final forceful process termination node.js (process.exit) or
   clearing event loop (options).
+
+## Changes in Version 4.1
+
+Two behavior changes, check them if your cleanup functions take long or you use
+`forceExit: false`:
+
+- **`timeout` also applies to `preShutdown` and `onShutdown`:** each of these
+  functions may now take at most `timeout` milliseconds (default 30 seconds).
+  If it takes longer, the shutdown fails like on any other error: `finally` is
+  still executed, the manual shutdown function rejects, and the process exits
+  with code 1 (with `forceExit`, otherwise `process.exitCode` is set to 1). A
+  timed out `preShutdown` can be triggered again, like a failed one. Before,
+  a hanging cleanup function blocked the shutdown forever.
+- **Signal listeners are removed after shutdown with `forceExit: false`:** once
+  the shutdown is done, the signal handlers are detached from `process`. A
+  further Ctrl-C then ends the process the way node.js does by default (before,
+  it was ignored). Creating many instances (e.g. in test suites) no longer
+  leads to a `MaxListenersExceededWarning`.
+
+Fixes:
+
+- with `forceExit: false`, a signal now triggers the shutdown again after a
+  failed `preShutdown` (before, all further signals were ignored and the
+  process kept running)
+- a signal arriving while a manual shutdown is running now waits for it
+  instead of forcing `process.exit(1)`
+- the debug output counts only sockets that were actually destroyed
+- the fastify example uses the object form of `fastify.listen()` (fastify 5)
 
 ## Breaking Changes in Version 4.0
 
@@ -149,7 +179,8 @@ Request │  V Resp │                                     V Resp.     │
    parent, http-graceful-shutdown starts the shutdown procedure
 3. first, http-graceful-shutdown will run the "preShutdown" (async) function.
    Place your own function here (passed to the options object), if you need to
-   have all HTTP sockets available and untouched.
+   have all HTTP sockets available and untouched. It may take at most `timeout`
+   milliseconds.
 4. then all empty connections are closed and destroyed and
 5. http-graceful-shutdown will block any new requests
 6. if possible, http-graceful-shutdown communicates to the clients that the
@@ -157,7 +188,7 @@ Request │  V Resp │                                     V Resp.     │
 7. http-graceful-shutdown now tries to wait till all sockets are finished, then
    destroys the all remaining sockets
 8. now it is time to run the "onShutdown" (async) function (if such a function
-   is passed to the options object)
+   is passed to the options object). It may take at most `timeout` milliseconds.
 9. as soon as this onShutdown function has ended, the "finally" function is
    executed (if passed to the options)
 10. now the event loop is cleared up OR process.exit() is triggered (can be
@@ -167,7 +198,7 @@ Request │  V Resp │                                     V Resp.     │
 
 | option      | default          | Comments                                                                                                                     |
 | ----------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| timeout     | 30000            | timeout till forced shutdown (in milliseconds)                                                                               |
+| timeout     | 30000            | max. time (in milliseconds) for open connections, preShutdown and onShutdown (each)                                          |
 | signals     | 'SIGINT SIGTERM' | define the signals, that should be handled (separated by SPACE)                                                              |
 | development | false            | if set to true, no graceful shutdown is proceeded to speed up dev-process                                                    |
 | preShutdown | -                | not time-consuming callback function (sync or async).<br>Here, all HTTP sockets are still available and untouched           |
@@ -177,10 +208,12 @@ Request │  V Resp │                                     V Resp.     │
 
 ### Option Explanation
 
-- **timeout:** You can define the maximum time that the shutdown process may
-  take (timeout option). If after this time, connections are still open or the
-  shutdown process is still running, then the remaining connections will be
-  forcibly closed and the server process is terminated.
+- **timeout:** You can define the maximum time (in milliseconds) for each step
+  of the shutdown: waiting for open connections, the `preShutdown` function and
+  the `onShutdown` function. If connections are still open after this time,
+  they are forcibly closed and the shutdown continues with `onShutdown`. If
+  `preShutdown` or `onShutdown` take longer, the shutdown fails (`finally` is
+  still executed, exit code 1). The `finally` function is not limited.
 - **signals** Here you can define which signals can trigger the shutdown process
   (SIGINT, SIGTERM, SIGHUP, SIGUSR2, ...). SIGKILL and SIGSTOP cannot be
   intercepted and are rejected.
@@ -189,13 +222,15 @@ Request │  V Resp │                                     V Resp.     │
   function ...
 - **preShutdown** Place your own (not time-consuming) callback function here, if
   you need to have all HTTP sockets available and untouched during cleanup.
-  Can be sync or async (a returned promise is awaited). If it fails, nothing is
-  shut down and the shutdown can be triggered again. If you add an input parameter to your
+  Can be sync or async (a returned promise is awaited). It may take at most
+  `timeout` milliseconds. If it fails or times out, nothing is shut down and
+  the shutdown can be triggered again (manually or by another signal). If you add an input parameter to your
   cleanup function (optional), the SIGNAL type that caused the shutdown is
   passed to your cleanup function. See example.
 - **onShutdown** place your (not time-consuming) callback function, that will
   handle your additional cleanup things (e.g. close DB connections). Can be
-  sync or async (a returned promise is awaited). If you add an input parameter to your cleanup
+  sync or async (a returned promise is awaited). It may take at most `timeout`
+  milliseconds, otherwise the shutdown fails. If you add an input parameter to your cleanup
   function (optional), the SIGNAL type that caused the shutdown is passed to
   your cleanup function. See example.
 - **finally** here you can place a small (not time-consuming) function, that
@@ -204,7 +239,9 @@ Request │  V Resp │                                     V Resp.     │
   awaited). If you add an input parameter to your function (optional), the
   SIGNAL type that caused the shutdown is passed to it.
 - **forceExit** force process.exit() at the end of the shutdown process,
-  otherwise just let event loop clear
+  otherwise just let event loop clear. With `false`, the signal listeners are
+  removed after the shutdown, so a further signal is handled by node.js
+  default behavior.
 
 ### Advanced Options Example
 
@@ -337,6 +374,7 @@ npm install debug express koa fastify
 
 | Version | Date       | Comment                                                           |
 | ------- | ---------- | ----------------------------------------------------------------- |
+| 4.1.0   | 2026-12-21 | hooks respect timeout, signal retry and listener cleanup fixes    |
 | 4.0.1   | 2026-11-28 | fix https in-flight requests, timeout and signal handling fixes   |
 | 4.0.0   | 2026-07-15 | breaking changes release - see "Breaking Changes in Version 4.0"  |
 | 3.1.16  | 2026-03-09 | fix returning closing promise, code cleanup                       |
