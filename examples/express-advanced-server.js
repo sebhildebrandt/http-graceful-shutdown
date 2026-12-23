@@ -50,12 +50,12 @@ function cleanup(signal) {
 		console.log('"onShutdown" function');
 		console.log(`... called signal: ${signal}`);
 		console.log("... in cleanup");
-		console.log("... for 5 seconds");
+		console.log("... for 1 second");
 		console.log("...");
 		setTimeout(() => {
 			console.log("... cleanup finished");
 			resolve();
-		}, 5000);
+		}, 1000);
 	});
 }
 

@@ -61,7 +61,8 @@ Two behavior changes, check them if your cleanup functions take long or you use
   If it takes longer, the shutdown fails like on any other error: `finally` is
   still executed, the manual shutdown function rejects, and the process exits
   with code 1 (with `forceExit`, otherwise `process.exitCode` is set to 1). A
-  timed out `preShutdown` can be triggered again, like a failed one. Before,
+  timed out `preShutdown` is handled like a failed one (see
+  [Option Explanation](#option-explanation)). Before,
   a hanging cleanup function blocked the shutdown forever.
 - **Signal listeners are removed after shutdown with `forceExit: false`:** once
   the shutdown is done, the signal handlers are detached from `process`. A
@@ -213,7 +214,10 @@ Request │  V Resp │                                     V Resp.     │
   the `onShutdown` function. If connections are still open after this time,
   they are forcibly closed and the shutdown continues with `onShutdown`. If
   `preShutdown` or `onShutdown` take longer, the shutdown fails (`finally` is
-  still executed, exit code 1). The `finally` function is not limited.
+  still executed, exit code 1). The `finally` function is not limited. `0`
+  closes open connections immediately and does not limit the functions. On
+  Kubernetes, keep the sum of all steps below `terminationGracePeriodSeconds`
+  (default 30 seconds), otherwise the process is killed before `onShutdown`.
 - **signals** Here you can define which signals can trigger the shutdown process
   (SIGINT, SIGTERM, SIGHUP, SIGUSR2, ...). SIGKILL and SIGSTOP cannot be
   intercepted and are rejected.
@@ -223,8 +227,9 @@ Request │  V Resp │                                     V Resp.     │
 - **preShutdown** Place your own (not time-consuming) callback function here, if
   you need to have all HTTP sockets available and untouched during cleanup.
   Can be sync or async (a returned promise is awaited). It may take at most
-  `timeout` milliseconds. If it fails or times out, nothing is shut down and
-  the shutdown can be triggered again (manually or by another signal). If you add an input parameter to your
+  `timeout` milliseconds. If it fails or times out after a signal with
+  `forceExit`, the shutdown continues and exits with code 1. Otherwise nothing
+  is shut down and it can be triggered again (manually or by another signal). If you add an input parameter to your
   cleanup function (optional), the SIGNAL type that caused the shutdown is
   passed to your cleanup function. See example.
 - **onShutdown** place your (not time-consuming) callback function, that will
@@ -238,8 +243,9 @@ Request │  V Resp │                                     V Resp.     │
   also if the shutdown failed. Can be sync or async (a returned promise is
   awaited). If you add an input parameter to your function (optional), the
   SIGNAL type that caused the shutdown is passed to it.
-- **forceExit** force process.exit() at the end of the shutdown process,
-  otherwise just let event loop clear. With `false`, the signal listeners are
+- **forceExit** force process.exit() at the end of the shutdown process (with
+  several servers in one process: after the last one is done), otherwise just
+  let event loop clear. With `false`, the signal listeners are
   removed after the shutdown, so a further signal is handled by node.js
   default behavior.
 
@@ -374,6 +380,7 @@ npm install debug express koa fastify
 
 | Version | Date       | Comment                                                           |
 | ------- | ---------- | ----------------------------------------------------------------- |
+| 4.1.1   | 2026-12-23 | fix multiple servers, http2, failed preShutdown, timeout 0        |
 | 4.1.0   | 2026-12-21 | hooks respect timeout, signal retry and listener cleanup fixes    |
 | 4.0.1   | 2026-11-28 | fix https in-flight requests, timeout and signal handling fixes   |
 | 4.0.0   | 2026-07-15 | breaking changes release - see "Breaking Changes in Version 4.0"  |
@@ -474,7 +481,6 @@ Written by Sebastian Hildebrandt
 [downloads-url]: https://npmjs.org/package/http-graceful-shutdown
 [license-url]: https://github.com/sebhildebrandt/http-graceful-shutdown/blob/master/LICENSE
 [license-img]: https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square
-[npmjs-license]: https://img.shields.io/npm/l/http-graceful-shutdown.svg?style=flat-square
 [caretaker-url]: https://github.com/sebhildebrandt
 [caretaker-image]: https://img.shields.io/badge/caretaker-sebhildebrandt-blue.svg?style=flat-square
 [nodejs-url]: https://nodejs.org/en/
@@ -486,8 +492,6 @@ Written by Sebastian Hildebrandt
 [debug-url]: https://github.com/visionmedia/debug
 [dependencies-url]: https://www.npmjs.com/package/http-graceful-shutdown?activeTab=dependencies
 [dependencies-img]: https://img.shields.io/librariesio/release/npm/http-graceful-shutdown.svg?style=flat-square
-[daviddm-url]: https://david-dm.org/sebhildebrandt/http-graceful-shutdown
-[daviddm-img]: https://img.shields.io/david/sebhildebrandt/http-graceful-shutdown.svg?style=flat-square
 [issues-img]: https://img.shields.io/github/issues/sebhildebrandt/http-graceful-shutdown.svg?style=flat-square
 [issues-url]: https://github.com/sebhildebrandt/http-graceful-shutdown/issues
 [closed-issues-img]: https://img.shields.io/github/issues-closed-raw/sebhildebrandt/http-graceful-shutdown.svg?style=flat-square&color=brightgreen

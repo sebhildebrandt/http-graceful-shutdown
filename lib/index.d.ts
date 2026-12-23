@@ -17,9 +17,9 @@ declare namespace GracefulShutdown {
     timeout?: number;
     development?: boolean;
     forceExit?: boolean;
-    preShutdown?: (signal?: string) => void | Promise<void>;
-    onShutdown?: (signal?: string) => void | Promise<void>;
-    finally?: (signal?: string) => void | Promise<void>;
+    preShutdown?: (signal?: string) => unknown;
+    onShutdown?: (signal?: string) => unknown;
+    finally?: (signal?: string) => unknown;
   }
 }
 

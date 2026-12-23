@@ -6,7 +6,9 @@
   "types": "./lib/index.d.ts",
   "scripts": {
     "test": "node --test test/test.js",
-    "lint": "eslint lib test"
+    "lint": "eslint lib test",
+    "preversion": "npm run lint && npm test",
+    "postversion": "git push --atomic --follow-tags origin master"
   },
   "files": [
     "lib/"
@@ -41,7 +43,6 @@
   "dependencies": {
     "debug": "^4.3.4"
   },
-  "engineStrict": true,
   "engines": {
     "node": ">=16.0.0"
   },

@@ -1,7 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const http = require('node:http');
+const http2 = require('node:http2');
 const https = require('node:https');
+const net = require('node:net');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -332,4 +334,75 @@ test('hanging preShutdown times out and allows retry', async () => {
   assert.equal(server.listening, true);
   await shutdown();
   assert.equal(server.listening, false);
+});
+
+test('process exits only after the last server is done', async (t) => {
+  const { child, exited } = await spawnServer(t,
+    '{ onShutdown: () => new Promise((_, reject) => setTimeout(reject, 300)) }', 'gs(http.createServer().listen(0))');
+  child.kill('SIGTERM');
+  assert.equal(await exited, 1);
+});
+
+test('failed preShutdown on signal still shuts down gracefully with code 1', async (t) => {
+  const { child, exited } = await spawnServer(t,
+    '{ preShutdown: () => { throw new Error("boom"); }, onShutdown: () => process.send("onShutdown") }');
+  const message = new Promise((r) => child.once('message', r));
+  child.kill('SIGTERM');
+  assert.equal(await exited, 1);
+  assert.equal(await message, 'onShutdown');
+});
+
+test('runs onShutdown when the server is not listening', async () => {
+  let called = false;
+  await gracefulShutdown(http.createServer(), { forceExit: false, onShutdown: () => { called = true; } })();
+  assert.equal(called, true);
+});
+
+test('timeout 0 and Infinity do not cut off hooks', async () => {
+  for (const timeout of [0, Infinity]) {
+    const server = http.createServer();
+    await listen(server);
+    await gracefulShutdown(server, {
+      forceExit: false,
+      timeout,
+      onShutdown: () => new Promise((r) => setTimeout(r, 50)),
+    })();
+  }
+});
+
+test('http2: finishes open streams and closes idle sessions', async (t) => {
+  const server = http2.createServer((req, res) => setTimeout(() => res.end('ok'), 200));
+  const port = await listen(server);
+  const shutdown = gracefulShutdown(server, { forceExit: false, timeout: 3000 });
+  const request = (client) => new Promise((resolve, reject) => {
+    let body = '';
+    client.request().on('data', (chunk) => (body += chunk)).on('end', () => resolve(body)).on('error', reject);
+  });
+  const [idle, active] = [0, 1].map(() => http2.connect(`http://localhost:${port}`).on('error', () => {}));
+  t.after(() => [idle, active].forEach((client) => client.destroy()));
+
+  await request(idle);
+  const response = request(active);
+  await new Promise((r) => setTimeout(r, 50));
+  const start = Date.now();
+  await shutdown();
+  assert.ok(Date.now() - start < 2000, 'shutdown did not wait for idle session');
+  assert.equal(await response, 'ok');
+});
+
+test('answers all pipelined requests', async () => {
+  const server = http.createServer((req, res) => {
+    res.write('x');
+    setTimeout(() => res.end(), req.url === '/a' ? 100 : 300);
+  });
+  const port = await listen(server);
+  const shutdown = gracefulShutdown(server, { forceExit: false });
+  let data = '';
+  const client = net.connect(port).on('data', (chunk) => (data += chunk));
+  const closed = new Promise((r) => client.once('close', r));
+  client.write('GET /a HTTP/1.1\r\nHost: x\r\n\r\nGET /b HTTP/1.1\r\nHost: x\r\n\r\n');
+  await new Promise((r) => setTimeout(r, 50));
+  await shutdown();
+  await closed;
+  assert.equal(data.match(/HTTP\/1.1 200/g).length, 2);
 });
