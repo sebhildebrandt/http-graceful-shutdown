@@ -18,6 +18,7 @@ downloads overall.
 [![deps status][dependencies-img]][dependencies-url]
 [![Caretaker][caretaker-image]][caretaker-url]
 [![MIT license][license-img]][license-url]
+[![SLSA 2][slsa-img]][slsa-url]
 
 **Version 4.1** just released: the `timeout` now also limits the
 `preShutdown` and `onShutdown` functions — see
@@ -127,6 +128,14 @@ $ npm install http-graceful-shutdown
 ```
 
 Requires node.js version 16 or higher.
+
+Since version 4.1.1, releases are built on GitHub Actions and published with
+signed provenance ([SLSA][slsa-url] Build Level 2). To verify the installed
+packages:
+
+```bash
+$ npm audit signatures
+```
 
 ### Basic Usage
 
@@ -481,6 +490,8 @@ Written by Sebastian Hildebrandt
 [downloads-url]: https://npmjs.org/package/http-graceful-shutdown
 [license-url]: https://github.com/sebhildebrandt/http-graceful-shutdown/blob/master/LICENSE
 [license-img]: https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square
+[slsa-url]: https://slsa.dev/spec/v1.0/levels
+[slsa-img]: https://slsa.dev/images/gh-badge-level2.svg
 [caretaker-url]: https://github.com/sebhildebrandt
 [caretaker-image]: https://img.shields.io/badge/caretaker-sebhildebrandt-blue.svg?style=flat-square
 [nodejs-url]: https://nodejs.org/en/
